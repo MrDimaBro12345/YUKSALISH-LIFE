@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="uz"><head><meta charset="utf-8"><title>Yuksalish Life</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<style>:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{background:#f8fafc;font-family:system-ui,sans-serif}
+@media(prefers-color-scheme:dark){body{background:#0f172a}}</style></head>
+<body><div id="root"></div>
+<script>
+const {useState,useEffect,useRef}=React, html=htm.bind(React.createElement);
+const K='yl_db',S='yl_session',TCODE='YUKSALISH2026',ADMINCODE='YUKSALISH-ADMIN-2026';
+const isStaff=u=>u.role==='teacher'||u.role==='admin';
+const empty={users:[],items:[],videos:[],qs:[],comments:[],menu:[],clubs:{}};
+const load=()=>{try{return Object.assign({},empty,JSON.parse(localStorage.getItem(K)||'{}'))}catch(e){return {...empty}}};
+const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+const sha=async s=>{try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('yl:'+s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}catch(e){return btoa(s)}};
+const normPhone=p=>{let d=p.replace(/\D/g,'');if(d.length===9)d='998'+d;return d.length===12&&d.startsWith('998')?'+'+d:null};
+const emailOk=e=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
+// IndexedDB for video files
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('yl_files',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const idbPut=async(k,v)=>{const d=await idb();return new Promise((res,rej)=>{const t=d.transaction('f','readwrite');t.objectStore('f').put(v,k);t.oncomplete=res;t.onerror=()=>rej(t.error)})};
+const idbGet=async k=>{const d=await idb();return new Promise((res,rej)=>{const q=d.transaction('f').objectStore('f').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})};
+const compress=f=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const m=700,s=Math.min(1,m/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.65))};i.onerror=rej;i.src=r.result};r.onerror=rej;r.readAsDataURL(f)});
+const CATS=['Kitoblar/Darsliklar','Sumka/Ryukzaklar','Ruchka/Qalam va Kanselyariya','Boshqa maktab anjomlari'];
+const CONDS=['Yangi kabi','Yaxshi holatda','Ishlatilgan (butun)'];
+const SUBJ=['Matematika','Ingliz tili','Fizika','Ona tili','Mantiq','IT'];
+const CLUBS=['IT','Ingliz tili','Shaxmat','Sport'];
+const inp='w-full border border-slate-300 rounded-md px-3 py-2 text-sm bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-500';
+const btn='px-4 py-2 rounded-md text-sm font-medium bg-slate-900 text-white hover:bg-slate-700 disabled:opacity-50';
+const btn2='px-3 py-1.5 rounded-md text-sm border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:opacity-50';
+const card='bg-white rounded-lg border border-slate-200 p-4 text-slate-900';
+const Err=({m})=>m?html`<div class="bg-red-100 text-red-700 rounded-md px-3 py-2 text-sm">${m}</div>`:null;
+const Empty=({t,children})=>html`<div class="${card} text-center py-10"><p class="mb-3 text-slate-600">${t}</p>${children}</div>`;
+const Modal=({onClose,children})=>html`<div class="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-2" onClick=${onClose}><div class="bg-white text-slate-900 rounded-lg w-full max-w-lg max-h-[92vh] overflow-auto p-5" onClick=${e=>e.stopPropagation()}>${children}</div></div>`;
+const F=({l,children})=>html`<label class="block text-sm font-medium text-slate-700 mb-3">${l}${children}</label>`;
+
+const Del=({onYes})=>{const [a,setA]=useState(false);return a?html`<span class="inline-flex items-center gap-2 text-sm">O'chirilsinmi?<button class=${btn} onClick=${onYes}>Ha, o'chirish</button><button class=${btn2} onClick=${()=>setA(false)}>Bekor qilish</button></span>`:html`<button class=${btn2} onClick=${()=>setA(true)}>O'chirish</button>`};
+function Auth({db,onAuth}){
+ const [mode,setMode]=useState('login'),[tab,setTab]=useState('email'),[role,setRole]=useState('student'),[show,setShow]=useState(false),[err,setErr]=useState(''),[f,setF]=useState({});
+ const s=k=>e=>setF({...f,[k]:e.target.value});
+ const go=async()=>{setErr('');
+  let email=null,phone=null;
+  if(tab==='email'){email=(f.id||'').trim().toLowerCase();if(!emailOk(email))return setErr("Email noto'g'ri formatda (name@example.com)")}
+  else{phone=normPhone(f.id||'');if(!phone)return setErr("Telefon raqam noto'g'ri (+998 90 123 45 67)")}
+  const match=u=>(email&&u.email===email)||(phone&&u.phone===phone);
+  const h=await sha(f.pw||'');
+  if(mode==='login'){const u=db.users.find(match);if(!u)return setErr("Bunday akkaunt mavjud emas");if(u.hash!==h)return setErr("Parol noto'g'ri");return onAuth(u.id)}
+  if((f.pw||'').length<6)return setErr("Parol kamida 6 belgi bo'lsin");
+  if(!(f.name||'').trim())return setErr("Ism-familiyani kiriting");
+  const ex=db.users.find(match);
+  if(ex){if(role==='admin'&&f.code===ADMINCODE)return onAuth(ex.id,null,{role:'admin',hash:h,name:f.name.trim(),subj:f.subj||ex.subj||''});
+   return setErr("Bu email/telefon bilan akkaunt allaqachon ochilgan. Kirish sahifasidan foydalaning. Agar administrator bo'lmoqchi bo'lsangiz, 'Administrator' tugmasini tanlab, to'g'ri kodni kiriting");}
+  if(role==='student'&&!f.cls)return setErr("Sinfingizni kiriting (masalan 8-\"A\")");
+  if(role!=='student'){if(role==='teacher'&&!f.subj)return setErr("Fanni kiriting");if(f.code!==(role==='admin'?ADMINCODE:TCODE))return setErr("O'qituvchi kodi noto'g'ri")}
+  const u={id:uid(),role,name:f.name.trim(),cls:f.cls||'',subj:f.subj||'',email,phone,tg:(f.tg||'').replace('@','').trim(),hash:h,coins:0,wish:[],watched:[],done:[]};
+  onAuth(u.id,u)};
+ return html`<div class="min-h-screen flex items-center justify-center p-4 bg-slate-900"><div class="${card} w-full max-w-md">
+ <h1 class="text-2xl font-semibold text-center mb-1">Yuksalish Life</h1><p class="text-center text-sm text-slate-500 mb-4">Yuksalish Rising School · Uchtepa filiali</p>
+ <div class="flex gap-2 mb-4"><button class="${mode==='login'?btn:btn2} flex-1" onClick=${()=>setMode('login')}>Kirish</button><button class="${mode==='signup'?btn:btn2} flex-1" onClick=${()=>setMode('signup')}>Ro'yxatdan o'tish</button></div>
+ <div class="flex gap-2 mb-3"><button class="${tab==='email'?btn:btn2} flex-1" onClick=${()=>setTab('email')}>Email</button><button class="${tab==='phone'?btn:btn2} flex-1" onClick=${()=>setTab('phone')}>Telefon</button></div>
+ ${mode==='signup'&&html`<div class="flex gap-2 mb-3"><button class="${role==='student'?btn:btn2} flex-1" onClick=${()=>setRole('student')}>O'quvchi</button><button class="${role==='teacher'?btn:btn2} flex-1" onClick=${()=>setRole('teacher')}>O'qituvchi</button><button class="${role==='admin'?btn:btn2} flex-1" onClick=${()=>setRole('admin')}>Administrator</button></div>
+  <${F} l="Ism-familiya"><input class=${inp} value=${f.name||''} onInput=${s('name')}/><//>
+  ${role==='student'?html`<${F} l="Sinfi"><input class=${inp} placeholder='8-"A"' value=${f.cls||''} onInput=${s('cls')}/><//>`:html`<${F} l=${role==='admin'?'Lavozimi (ixtiyoriy)':'Fani'}><input class=${inp} value=${f.subj||''} onInput=${s('subj')}/><//><${F} l=${role==='admin'?'Administrator kodi':"O'qituvchi kodi"}><input class=${inp} value=${f.code||''} onInput=${s('code')}/><//>`}
+  <${F} l="Telegram @username (ixtiyoriy)"><input class=${inp} value=${f.tg||''} onInput=${s('tg')}/><//>`}
+ <${F} l=${tab==='email'?'Email':'Telefon raqam'}><input class=${inp} type=${tab==='email'?'email':'tel'} placeholder=${tab==='email'?'name@example.com':'+998 90 123 45 67'} value=${f.id||''} onInput=${s('id')}/><//>
+ <${F} l="Parol"><div class="flex gap-2"><input class=${inp} type=${show?'text':'password'} value=${f.pw||''} onInput=${s('pw')} onKeyDown=${e=>e.key==='Enter'&&go()}/><button type="button" class=${btn2} onClick=${()=>setShow(!show)}>${show?'Yashirish':"Ko'rsatish"}</button></div><//>
+ <${Err} m=${err}/><button class="${btn} w-full mt-3" onClick=${go}>${mode==='login'?'Kirish':"Akkaunt ochish"}</button></div></div>`}
+
+function Market({db,me,upd}){
+ const [q,setQ]=useState(''),[fc,setFc]=useState(''),[ft,setFt]=useState(''),[fs,setFs]=useState(''),[add,setAdd]=useState(false),[sel,setSel]=useState(null);
+ const list=db.items.filter(i=>i.status==='active'&&(!fc||i.cat===fc)&&(!ft||i.type===ft)&&(!fs||i.cond===fs)&&(!q||(i.name+i.desc).toLowerCase().includes(q.toLowerCase())));
+ return html`<div><div class="flex gap-2 mb-3"><input class=${inp} placeholder="Qidiruv" value=${q} onInput=${e=>setQ(e.target.value)}/><button class=${btn} onClick=${()=>setAdd(true)}>+ E'lon</button></div>
+ <div class="grid grid-cols-3 gap-2 mb-3"><select class=${inp} value=${fc} onChange=${e=>setFc(e.target.value)}><option value="">Kategoriya</option>${CATS.map(c=>html`<option>${c}</option>`)}</select>
+ <select class=${inp} value=${ft} onChange=${e=>setFt(e.target.value)}><option value="">Savdo turi</option><option>Sotish</option><option>Almashish</option></select>
+ <select class=${inp} value=${fs} onChange=${e=>setFs(e.target.value)}><option value="">Holati</option>${CONDS.map(c=>html`<option>${c}</option>`)}</select></div>
+ <div class="bg-amber-50 border border-amber-200 text-amber-900 rounded-md p-3 text-sm mb-3">Qimmatbaho elektronika/telefonlarni joylamang. Oldi-berdi faqat maktab hududida (kutubxona/umumiy joy) o'tsin.</div>
+ ${!list.length?html`<${Empty} t="Hozircha e'lonlar yo'q. Birinchi bo'lib o'z kitob yoki anjomingizni joylang!"><button class=${btn} onClick=${()=>setAdd(true)}>E'lon qo'shish</button><//>`:
+ html`<div class="grid grid-cols-2 md:grid-cols-3 gap-3">${list.map(i=>html`<div key=${i.id} class="${card} p-2 cursor-pointer" onClick=${()=>setSel(i.id)}><img src=${i.img} class="w-full h-32 object-cover rounded-md"/><div class="font-semibold mt-1 truncate">${i.name}</div><div class="text-slate-800 font-bold text-sm">${i.type==='Sotish'?Number(i.price).toLocaleString('uz')+" so'm":''+i.swap}</div><div class="text-xs text-slate-500">${i.cond}</div></div>`)}</div>`}
+ ${add&&html`<${ItemForm} me=${me} upd=${upd} onClose=${()=>setAdd(false)}/>`}
+ ${sel&&html`<${ItemView} id=${sel} db=${db} me=${me} upd=${upd} onClose=${()=>setSel(null)}/>`}</div>`}
+
+function ItemForm({me,upd,onClose,edit}){
+ const [f,setF]=useState(edit||{cat:CATS[0],cond:CONDS[0],type:'Sotish'}),[err,setErr]=useState('');
+ const s=k=>e=>setF({...f,[k]:e.target.value});
+ const pic=async e=>{const file=e.target.files[0];if(file)try{setF({...f,img:await compress(file)})}catch(x){setErr("Rasmni o'qib bo'lmadi")}};
+ const save=()=>{if(!f.img)return setErr("Buyum rasmini yuklang");if(!(f.name||'').trim())return setErr("Buyum nomini kiriting");
+  if(f.type==='Sotish'&&!(Number(f.price)>0))return setErr("Narxni so'mda kiriting");if(f.type==='Almashish'&&!(f.swap||'').trim())return setErr("Nimaga almashishni yozing");
+  upd(d=>{if(edit){Object.assign(d.items.find(i=>i.id===edit.id),f)}else d.items.unshift({...f,id:uid(),owner:me.id,status:'active',at:Date.now()})});onClose()};
+ return html`<${Modal} onClose=${onClose}><h3 class="font-bold text-lg mb-3">${edit?'E\'lonni tahrirlash':"Yangi e'lon"}</h3>
+ <${F} l="Rasm (galereya/kamera)"><input type="file" accept="image/*" class=${inp} onChange=${pic}/><//>${f.img&&html`<img src=${f.img} class="h-40 rounded-md mb-3"/>`}
+ <${F} l="Buyum nomi"><input class=${inp} value=${f.name||''} onInput=${s('name')}/><//>
+ <${F} l="Kategoriya"><select class=${inp} value=${f.cat} onChange=${s('cat')}>${CATS.map(c=>html`<option>${c}</option>`)}</select><//>
+ <${F} l="Holati"><select class=${inp} value=${f.cond} onChange=${s('cond')}>${CONDS.map(c=>html`<option>${c}</option>`)}</select><//>
+ <${F} l="Savdo turi"><select class=${inp} value=${f.type} onChange=${s('type')}><option>Sotish</option><option>Almashish</option></select><//>
+ ${f.type==='Sotish'?html`<${F} l="Narx (so'm)"><input class=${inp} type="number" value=${f.price||''} onInput=${s('price')}/><//>`:html`<${F} l="Nimaga almashtirasiz?"><input class=${inp} value=${f.swap||''} onInput=${s('swap')}/><//>`}
+ <${F} l="Qisqa tavsif"><textarea class=${inp} rows="3" value=${f.desc||''} onInput=${s('desc')}/><//>
+ <${Err} m=${err}/><button class="${btn} w-full mt-2" onClick=${save}>Saqlash</button><//>`}
+
+function ItemView({id,db,me,upd,onClose}){
+ const i=db.items.find(x=>x.id===id),[ed,setEd]=useState(false);if(!i)return null;
+ const o=db.users.find(u=>u.id===i.owner)||{},mine=i.owner===me.id||me.role==='admin',w=me.wish.includes(i.id);
+ if(ed)return html`<${ItemForm} me=${me} upd=${upd} edit=${i} onClose=${()=>setEd(false)}/>`;
+ return html`<${Modal} onClose=${onClose}><img src=${i.img} class="w-full max-h-72 object-cover rounded-md"/><h3 class="font-bold text-xl mt-2">${i.name}</h3>
+ <p class="text-slate-800 font-bold">${i.type==='Sotish'?Number(i.price).toLocaleString('uz')+" so'm":'Almashish: '+i.swap}</p><p class="text-sm text-slate-500">${i.cat} · ${i.cond}</p><p class="my-2">${i.desc}</p>
+ <div class="bg-slate-100 rounded-md p-3 text-sm"><b>${o.name||'Foydalanuvchi'}</b> ${o.cls||o.subj||''}<br/>${o.tg&&html`<a class="text-slate-800 underline" target="_blank" rel="noopener" href=${'https://t.me/'+o.tg}>Telegram: @${o.tg}</a>`}${o.phone&&html`<div><a class="text-slate-800 underline" href=${'tel:'+o.phone}>${o.phone}</a></div>`}${o.email&&html`<div>${o.email}</div>`}</div>
+ <div class="flex flex-wrap gap-2 mt-3"><button class=${btn2} onClick=${()=>upd(d=>{const u=d.users.find(x=>x.id===me.id);u.wish=w?u.wish.filter(x=>x!==i.id):[...u.wish,i.id]})}>${w?'Saqlanganlardan olib tashlash':'Saqlash'}</button>
+ ${mine&&html`<button class=${btn2} onClick=${()=>setEd(true)}>Tahrirlash</button><button class=${btn2} onClick=${()=>{upd(d=>{d.items.find(x=>x.id===i.id).status='done'});onClose()}}>${i.type==='Sotish'?'Sotildi':'Almashildi'}</button><${Del} onYes=${()=>{upd(d=>{d.items=d.items.filter(x=>x.id!==i.id)});onClose()}}/>`}</div><//>`}
+
+function Videos({db,me,upd}){
+ const [add,setAdd]=useState(false),[sel,setSel]=useState(null),[fs,setFs]=useState('');
+ const list=db.videos.filter(v=>!fs||v.subj===fs);
+ return html`<div><div class="flex gap-2 mb-3"><select class=${inp} value=${fs} onChange=${e=>setFs(e.target.value)}><option value="">Barcha fanlar</option>${SUBJ.map(c=>html`<option>${c}</option>`)}</select>${isStaff(me)&&html`<button class=${btn} onClick=${()=>setAdd(true)}>+ Video</button>`}</div>
+ ${!list.length?html`<${Empty} t=${isStaff(me)?"Hozircha video darslar yo'q. Birinchi darsni yuklang!":"Hozircha video darslar yo'q. Ustozlar tez orada yuklaydi."}/>`:
+ html`<div class="grid gap-3 md:grid-cols-2">${list.map(v=>html`<div key=${v.id} class="${card} cursor-pointer" onClick=${()=>setSel(v.id)}><div class="font-bold">${v.watched?.length?'':''}${v.title}</div><div class="text-sm text-slate-500">${v.subj} · ${v.cls}-sinf · ${v.byName}</div>${me.watched.includes(v.id)&&html`<div class="text-green-600 text-sm">Ko'rildi</div>`}</div>`)}</div>`}
+ ${add&&html`<${VideoForm} me=${me} upd=${upd} onClose=${()=>setAdd(false)}/>`}${sel&&html`<${VideoView} id=${sel} db=${db} me=${me} upd=${upd} onClose=${()=>setSel(null)}/>`}</div>`}
+
+function VideoForm({me,upd,onClose}){
+ const [f,setF]=useState({subj:SUBJ[0]}),[file,setFile]=useState(null),[err,setErr]=useState(''),[busy,setB]=useState(false);
+ const s=k=>e=>setF({...f,[k]:e.target.value});
+ const save=async()=>{if(!(f.title||'').trim())return setErr("Mavzuni kiriting");if(!file&&!(f.url||'').trim())return setErr("Video fayl yuklang yoki havola kiriting");
+  setB(true);const id=uid();try{if(file)await idbPut(id,file)}catch(e){setB(false);return setErr("Video faylni saqlab bo'lmadi (joy yetarli emas)")}
+  upd(d=>d.videos.unshift({id,title:f.title.trim(),subj:f.subj,cls:f.cls||'',url:(f.url||'').trim(),hasFile:!!file,notes:f.notes||'',by:me.id,byName:me.name}));onClose()};
+ return html`<${Modal} onClose=${onClose}><h3 class="font-bold text-lg mb-3">Yangi video dars</h3>
+ <${F} l="Mavzu"><input class=${inp} value=${f.title||''} onInput=${s('title')}/><//><${F} l="Fan"><select class=${inp} value=${f.subj} onChange=${s('subj')}>${SUBJ.map(c=>html`<option>${c}</option>`)}</select><//>
+ <${F} l="Sinf"><input class=${inp} placeholder="8" value=${f.cls||''} onInput=${s('cls')}/><//>
+ <${F} l="Video fayl"><input type="file" accept="video/*" class=${inp} onChange=${e=>setFile(e.target.files[0])}/><//>
+ <${F} l="yoki YouTube/video havola"><input class=${inp} placeholder="https://..." value=${f.url||''} onInput=${s('url')}/><//>
+ <${F} l="Matnli konspekt"><textarea class=${inp} rows="5" value=${f.notes||''} onInput=${s('notes')}/><//>
+ <${Err} m=${err}/><button disabled=${busy} class="${btn} w-full mt-2" onClick=${save}>${busy?'Yuklanmoqda...':'Joylash'}</button><//>`}
+
+function VideoView({id,db,me,upd,onClose}){
+ const v=db.videos.find(x=>x.id===id),[src,setSrc]=useState(null),[t,setT]=useState('');
+ useEffect(()=>{let u;if(v?.hasFile)idbGet(id).then(b=>{if(b){u=URL.createObjectURL(b);setSrc(u)}});return()=>u&&URL.revokeObjectURL(u)},[id]);
+ if(!v)return null;const cm=db.comments.filter(c=>c.vid===id),seen=me.watched.includes(id),qs=db.qs.filter(q=>q.vid===id);
+ return html`<${Modal} onClose=${onClose}><h3 class="font-bold text-lg">${v.title}</h3><p class="text-sm text-slate-500 mb-2">${v.subj} · ${v.cls}-sinf · ${v.byName}</p>
+ ${v.hasFile&&(src?html`<video src=${src} controls class="w-full rounded-md"/>`:html`<p>Video yuklanmoqda...</p>`)}
+ ${v.url&&html`<a class="${btn} inline-block mt-2" target="_blank" rel="noopener" href=${v.url}>Videoni ochish</a>`}
+ ${v.notes&&html`<div class="bg-slate-100 rounded-md p-3 mt-3 whitespace-pre-wrap text-sm">${v.notes}</div>`}
+ ${qs.length>0&&html`<p class="text-sm mt-2">Bog'langan mashqlar: ${qs.length} ta (Mashqlar bo'limida)</p>`}
+ <div class="flex gap-2 mt-3">${me.role==='student'&&html`<button class=${btn2} disabled=${seen} onClick=${()=>upd(d=>{d.users.find(u=>u.id===me.id).watched.push(id)})}>${seen?"Ko'rildi":"Ko'rildi deb belgilash"}</button>`}
+ ${(v.by===me.id||me.role==='admin')&&html`<${Del} onYes=${()=>{upd(d=>{d.videos=d.videos.filter(x=>x.id!==id)});onClose()}}/>`}</div>
+ <h4 class="font-semibold mt-4 mb-1">Savol/izohlar</h4>${cm.map(c=>html`<div key=${c.id} class="text-sm border-b py-1"><b>${c.name}:</b> ${c.text}</div>`)}
+ <div class="flex gap-2 mt-2"><input class=${inp} value=${t} onInput=${e=>setT(e.target.value)} placeholder="Savol yoki izoh..."/><button class=${btn} onClick=${()=>{if(t.trim()){upd(d=>d.comments.push({id:uid(),vid:id,name:me.name,text:t.trim()}));setT('')}}}>Yuborish</button></div><//>`}
+
+function Practice({db,me,upd}){
+ const [add,setAdd]=useState(false),[fs,setFs]=useState(''),[ans,setAns]=useState({});
+ const list=db.qs.filter(q=>!fs||q.subj===fs);
+ const pick=(q,i)=>{if(ans[q.id]!=null)return;setAns({...ans,[q.id]:i});
+  if(i===q.correct&&me.role==='student'&&!me.done.includes(q.id))upd(d=>{const u=d.users.find(x=>x.id===me.id);u.coins+=10;u.done.push(q.id)})};
+ return html`<div><div class="flex gap-2 mb-3"><select class=${inp} value=${fs} onChange=${e=>setFs(e.target.value)}><option value="">Barcha fanlar</option>${SUBJ.map(c=>html`<option>${c}</option>`)}</select>${isStaff(me)&&html`<button class=${btn} onClick=${()=>setAdd(true)}>+ Mashq</button>`}</div>
+ ${!list.length?html`<${Empty} t=${isStaff(me)?"Hozircha mashqlar yo'q. Birinchi savolni qo'shing!":"Hozircha mashqlar yo'q. Ustozlar tez orada qo'shadi."}/>`:
+ list.map(q=>{const a=ans[q.id];return html`<div key=${q.id} class="${card} mb-3"><div class="text-xs text-slate-500">${q.subj}${q.vid?' · videoga bog\'langan':''}</div><div class="font-semibold mb-2">${q.text}</div>
+ ${q.opts.map((o,i)=>html`<button key=${i} class="block w-full text-left px-3 py-2 mb-1 rounded-md border ${a==null?'border-slate-300 hover:bg-slate-50':i===q.correct?'bg-green-100 border-green-500':i===a?'bg-red-100 border-red-500':'border-slate-200'}" onClick=${()=>pick(q,i)}>${o}</button>`)}
+ ${a!=null&&html`<div class="text-sm mt-1">${a===q.correct?'To\'g\'ri! '+(me.role==='student'?'(+10 coin, birinchi marta)':''):'Noto\'g\'ri.'} ${q.expl}</div>`}
+ ${(q.by===me.id||me.role==='admin')&&html`<div class="mt-2"><${Del} onYes=${()=>upd(d=>{d.qs=d.qs.filter(x=>x.id!==q.id)})}/></div>`}</div>`})}
+ ${add&&html`<${QForm} db=${db} me=${me} upd=${upd} onClose=${()=>setAdd(false)}/>`}</div>`}
+
+function QForm({db,me,upd,onClose}){
+ const [f,setF]=useState({subj:SUBJ[0],correct:0,o:['','','','']}),[err,setErr]=useState('');
+ const s=k=>e=>setF({...f,[k]:e.target.value});
+ const save=()=>{const o=f.o.map(x=>x.trim()).filter(Boolean);if(!(f.text||'').trim())return setErr("Savolni kiriting");if(f.o.slice(0,2).some(x=>!x.trim()))return setErr("Kamida 2 ta variant kiriting");
+  if(!f.o[f.correct].trim())return setErr("To'g'ri javob bo'sh bo'lmasin");const opts=f.o.map(x=>x.trim()),idx=opts.slice(0,f.correct).filter(Boolean).length;
+  upd(d=>d.qs.unshift({id:uid(),subj:f.subj,vid:f.vid||'',text:f.text.trim(),opts:o,correct:idx,expl:f.expl||'',by:me.id}));onClose()};
+ return html`<${Modal} onClose=${onClose}><h3 class="font-bold text-lg mb-3">Yangi mashq</h3>
+ <${F} l="Fan"><select class=${inp} value=${f.subj} onChange=${s('subj')}>${SUBJ.map(c=>html`<option>${c}</option>`)}</select><//>
+ <${F} l="Video darsga bog'lash (ixtiyoriy)"><select class=${inp} value=${f.vid||''} onChange=${s('vid')}><option value="">—</option>${db.videos.map(v=>html`<option value=${v.id}>${v.title}</option>`)}</select><//>
+ <${F} l="Savol"><textarea class=${inp} rows="2" value=${f.text||''} onInput=${s('text')}/><//>
+ ${f.o.map((x,i)=>html`<div class="flex gap-2 mb-2 items-center"><input type="radio" checked=${f.correct===i} onChange=${()=>setF({...f,correct:i})}/><input class=${inp} placeholder=${'Variant '+(i+1)} value=${x} onInput=${e=>{const o=[...f.o];o[i]=e.target.value;setF({...f,o})}}/></div>`)}
+ <p class="text-xs text-slate-500 mb-2">To'g'ri javobni radio tugma bilan belgilang</p>
+ <${F} l="Tushuntirish"><textarea class=${inp} rows="2" value=${f.expl||''} onInput=${s('expl')}/><//>
+ <${Err} m=${err}/><button class="${btn} w-full mt-2" onClick=${save}>Saqlash</button><//>`}
+
+function Home({db,me,upd,go}){
+ const [dish,setDish]=useState(''),top=db.users.filter(u=>u.role==='student').sort((a,b)=>b.coins-a.coins).slice(0,10);
+ return html`<div class="grid gap-3">
+ <div class="grid grid-cols-3 gap-2">${[['market','','Bozorcha'],['videos','','Darslar'],['practice','','Mashqlar']].map(([k,e,t])=>html` <button key=${k} class="${card} text-left font-medium py-5 hover:bg-slate-50" onClick=${()=>go(k)}>${t}</button>`)}</div>
+ <div class=${card}><h3 class="font-bold mb-2">Maktab oshxonasi</h3>
+ ${!db.menu.length&&html`<p class="text-sm text-slate-500">Menyu hali joylanmagan.</p>`}
+ ${db.menu.map(m=>html`<div key=${m.id} class="flex items-center justify-between py-1"><span>${m.dish}</span><span class="flex gap-2 items-center"><button class=${btn2} onClick=${()=>upd(d=>{const x=d.menu.find(y=>y.id===m.id);x.votes=x.votes.includes(me.id)?x.votes.filter(v=>v!==me.id):[...x.votes,me.id]})}>Ovoz: ${m.votes.length}</button>${isStaff(me)&&html`<${Del} onYes=${()=>upd(d=>{d.menu=d.menu.filter(y=>y.id!==m.id)})}/>`}</span></div>`)}
+ ${isStaff(me)&&html`<div class="flex gap-2 mt-2"><input class=${inp} placeholder="Taom nomi" value=${dish} onInput=${e=>setDish(e.target.value)}/><button class=${btn} onClick=${()=>{if(dish.trim()){upd(d=>d.menu.push({id:uid(),dish:dish.trim(),votes:[]}));setDish('')}}}>+</button></div>`}</div>
+ <div class=${card}><h3 class="font-bold mb-2">To'garaklar</h3><div class="grid grid-cols-2 gap-2">${CLUBS.map(c=>{const m=db.clubs[c]||[],j=m.includes(me.id);return html`<button key=${c} class="${j?btn:btn2} py-3" onClick=${()=>upd(d=>{const a=d.clubs[c]||[];d.clubs[c]=j?a.filter(x=>x!==me.id):[...a,me.id]})}>${c} · ${m.length} ${j?'':''}</button>`})}</div></div>
+ <div class=${card}><h3 class="font-bold mb-2">Yuksalish Coin reytingi</h3>${!top.length?html`<p class="text-sm text-slate-500">Hozircha o'quvchilar yo'q.</p>`:top.map((u,i)=>html`<div key=${u.id} class="flex justify-between py-1"><span>${i+1}. ${u.name} <span class="text-xs text-slate-500">${u.cls}</span></span><b>${u.coins}</b></div>`)}</div></div>`}
+
+function Admin({db,me,upd}){
+ const [f,setF]=useState({}),[err,setErr]=useState(''),[ok,setOk]=useState('');
+ const s=k=>e=>setF({...f,[k]:e.target.value});
+ const mk=async()=>{setErr('');setOk('');const id=(f.id||'').trim(),email=emailOk(id.toLowerCase())?id.toLowerCase():null,phone=email?null:normPhone(id);
+  if(!email&&!phone)return setErr("Email yoki telefon raqamni to'g'ri kiriting");if(!(f.name||'').trim())return setErr("Ism-familiyani kiriting");if((f.pw||'').length<6)return setErr("Parol kamida 6 belgi bo'lsin");
+  if(db.users.find(u=>(email&&u.email===email)||(phone&&u.phone===phone)))return setErr("Bunday akkaunt allaqachon mavjud");
+  const h=await sha(f.pw);upd(d=>d.users.push({id:uid(),role:'teacher',name:f.name.trim(),cls:'',subj:(f.subj||'').trim(),email,phone,tg:'',hash:h,coins:0,wish:[],watched:[],done:[]}));setF({});setOk("O'qituvchi akkaunti ochildi");};
+ const rl={student:"O'quvchi",teacher:"O'qituvchi",admin:'Administrator'};
+ return html`<div class=${card}><h3 class="font-semibold mb-3">Administrator paneli</h3>
+ <div class="text-sm font-medium mb-2">O'qituvchi akkaunti ochish</div>
+ <div class="grid sm:grid-cols-2 gap-2 mb-2"><input class=${inp} placeholder="Ism-familiya" value=${f.name||''} onInput=${s('name')}/><input class=${inp} placeholder="Fani" value=${f.subj||''} onInput=${s('subj')}/><input class=${inp} placeholder="Email yoki telefon" value=${f.id||''} onInput=${s('id')}/><input class=${inp} type="text" placeholder="Parol (kamida 6 belgi)" value=${f.pw||''} onInput=${s('pw')}/></div>
+ <${Err} m=${err}/>${ok&&html`<div class="bg-green-50 text-green-800 rounded-md px-3 py-2 text-sm">${ok}</div>`}<button class="${btn} mt-2" onClick=${mk}>Akkaunt ochish</button>
+ <div class="text-sm font-medium mt-5 mb-2">Foydalanuvchilar (${db.users.length})</div>
+ ${db.users.map(u=>html`<div key=${u.id} class="flex justify-between items-center py-2 border-t border-slate-100 text-sm"><span>${u.name} <span class="text-slate-500">· ${rl[u.role]} · ${u.email||u.phone}</span></span>${u.id!==me.id&&html`<${Del} onYes=${()=>upd(d=>{d.users=d.users.filter(x=>x.id!==u.id);d.items=d.items.filter(i=>i.owner!==u.id)})}/>`}</div>`)}</div>`}
+function Profile({db,me,upd,out,open}){
+ const mine=db.items.filter(i=>i.owner===me.id),wish=db.items.filter(i=>me.wish.includes(i.id));
+ return html`<div class="grid gap-3"><div class=${card}><h3 class="font-bold text-lg">${me.name}</h3><p class="text-sm text-slate-600">${me.role==='student'?"O'quvchi · "+me.cls:me.role==='admin'?"Administrator":"O'qituvchi · "+me.subj}<br/>${me.email||''} ${me.phone||''} ${me.tg&&'· @'+me.tg}</p>
+ ${me.role==='student'&&html`<p class="mt-2"><b>${me.coins}</b> coin · ${me.done.length} ta mashq · ${me.watched.length} ta video</p>`}<button class="${btn2} mt-3" onClick=${out}>Chiqish (Logout)</button></div>
+ ${me.role==='admin'&&html`<${Admin} db=${db} me=${me} upd=${upd}/>`}
+ <div class=${card}><h3 class="font-bold mb-2">Mening e'lonlarim</h3>${!mine.length&&html`<p class="text-sm text-slate-500">E'lonlaringiz yo'q.</p>`}${mine.map(i=>html`<div key=${i.id} class="flex justify-between items-center py-1 cursor-pointer" onClick=${()=>open(i.id)}><span>${i.name} <span class="text-xs text-slate-500">${i.status==='done'?'(yopilgan)':''}</span></span><span class="text-slate-800">›</span></div>`)}</div>
+ <div class=${card}><h3 class="font-bold mb-2">Saqlangan buyumlar</h3>${!wish.length&&html`<p class="text-sm text-slate-500">Saqlanganlar yo'q.</p>`}${wish.map(i=>html`<div key=${i.id} class="py-1 cursor-pointer" onClick=${()=>open(i.id)}>${i.name}</div>`)}</div></div>`}
+
+function App(){
+ const [db,setDb]=useState(load),[sid,setSid]=useState(localStorage.getItem(S)),[tab,setTab]=useState('home'),[pv,setPv]=useState(null),[warn,setWarn]=useState('');
+ const upd=fn=>setDb(p=>{const n=JSON.parse(JSON.stringify(p));fn(n);try{localStorage.setItem(K,JSON.stringify(n))}catch(e){setWarn("Xotira to'ldi: ma'lumot saqlanmadi")}return n});
+ const me=db.users.find(u=>u.id===sid);
+ const onAuth=(id,nu,patch)=>{if(nu)upd(d=>d.users.push(nu));if(patch)upd(d=>Object.assign(d.users.find(u=>u.id===id),patch));localStorage.setItem(S,id);setSid(id)};
+ if(!me)return html`<${Auth} db=${db} onAuth=${onAuth}/>`;
+ const tabs=[['home','','Bosh'],['market','','Bozorcha'],['videos','','Darslar'],['practice','','Mashqlar'],['me','','Profil']];
+ return html`<div class="max-w-3xl mx-auto p-3 pb-24"><header class="flex justify-between items-center mb-3"><div><h1 class="text-lg font-semibold text-slate-900 tracking-tight">Yuksalish Life</h1><div class="text-xs text-slate-500">Yuksalish Rising School · Uchtepa filiali</div></div><span class="text-sm font-semibold text-slate-700">${me.name}${me.role==='student'?' · Coin: '+me.coins:''}</span></header>
+ ${warn&&html`<div class="bg-red-50 border border-red-200 text-red-800 rounded-md px-3 py-2 text-sm mb-3">${warn}</div>`}${tab==='home'&&html`<${Home} db=${db} me=${me} upd=${upd} go=${setTab}/>`}${tab==='market'&&html`<${Market} db=${db} me=${me} upd=${upd}/>`}${tab==='videos'&&html`<${Videos} db=${db} me=${me} upd=${upd}/>`}${tab==='practice'&&html`<${Practice} db=${db} me=${me} upd=${upd}/>`}
+ ${tab==='me'&&html`<${Profile} db=${db} me=${me} upd=${upd} open=${setPv} out=${()=>{localStorage.removeItem(S);setSid(null);setTab('home')}}/>`}
+ ${pv&&html`<${ItemView} id=${pv} db=${db} me=${me} upd=${upd} onClose=${()=>setPv(null)}/>`}
+ <nav class="fixed bottom-0 inset-x-0 bg-white border-t flex justify-around py-2" style=${{paddingBottom:'calc(env(safe-area-inset-bottom,0px) + 8px)'}}>${tabs.map(([k,e,t])=>html`<button key=${k} class="text-xs flex flex-col items-center ${tab===k?'text-slate-800 font-bold':'text-slate-500'}" onClick=${()=>setTab(k)}>${t}</button>`)}</nav></div>`}
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+</script></body></html>
